@@ -21,11 +21,12 @@ positive score, the corresponding leaderboard entry is added or removed; for
 positive-to-positive updates, its indexed score is replaced.
 
 The leaderboard index stores only positive-score customers. Its `Index`
-maintains score partitions, each containing a sorted list ordered by descending
-score and ascending customer ID. When a partition exceeds 25,000 customers, it
-is split around the average score rounded to five decimal places. Rank ranges
-for an API request are one-based and inclusive. Partition rank bounds are
-refreshed lazily after index mutations.
+maintains partitions that are contiguous slices of the leaderboard order, each
+containing a sorted list ordered by descending score and ascending customer ID.
+When a partition exceeds 25,000 customers, it is split at the median entry in
+that order, so customers with equal scores can be divided across partitions
+without creating empty ones. Rank ranges for an API request are one-based and
+inclusive. Partition rank bounds are refreshed lazily after index mutations.
 
 The index uses a reader/writer lock to coordinate leaderboard reads and
 mutations. These mechanisms support concurrent requests within one process;

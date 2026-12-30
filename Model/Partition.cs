@@ -7,16 +7,27 @@ using System.Threading.Tasks;
 namespace Model
 {
     /// <summary>
-    /// a partition is a half open, half closed range:(MinScore,MaxScore]
+    /// a partition is a contiguous slice of the leaderboard order
+    /// (score descending, then customer ID ascending)
     /// </summary>
     public class Partition
     {
-        public decimal MaxScore { get; set; }
-        public decimal MinScore { get; set; }
+        /// <summary>
+        /// highest-ranked customer allowed in this partition (inclusive), or null for no upper bound
+        /// </summary>
+        public Customer? HighestAllowed { get; set; }
+        /// <summary>
+        /// lowest-ranked customer allowed in this partition, or null for no lower bound
+        /// </summary>
+        public Customer? LowestAllowed { get; set; }
+        /// <summary>
+        /// when true, LowestAllowed belongs to the next partition rather than this one
+        /// </summary>
+        public bool LowestAllowedExclusive { get; set; }
         public int HighRank { get; set; }
         public int LowRank { get; set; }
         /// <summary>
-        /// the customers with score between MinScore and MaxScore
+        /// the customers in this partition, ordered by the leaderboard comparer
         /// </summary>
         public SortedList<Customer,object> PtCustomers { get; set; } = new SortedList<Customer,object>(new CustomerComparer());
     }

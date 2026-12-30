@@ -223,6 +223,86 @@ namespace Test
             return FillSequentialCustomers(size);
         }
 
+        [Test]
+        public void EqualScorePartitionsDoNotBecomeEmptyTest()
+        {
+            Model.Index.MaxPartitionSize = 4;
+            FillEqualScoreCustomers(20, 10);
+
+            Assert.That(Storage.PartitionCount(), Is.GreaterThan(1));
+            Assert.That(Storage.PartitionCount(), Is.LessThanOrEqualTo(10));
+
+            List<LeaderboardItem> boards = Storage.GetLdboardByRange(1, 20);
+            Assert.That(boards.Count, Is.EqualTo(20));
+            for (int i = 0; i < boards.Count; i++)
+            {
+                Assert.That(boards[i].CustomerID, Is.EqualTo((i + 1).ToString()));
+                Assert.That(boards[i].Score, Is.EqualTo(10));
+                Assert.That(boards[i].Rank, Is.EqualTo(i + 1));
+            }
+        }
+
+        [Test]
+        public void EqualScoresSplitAcrossPartitionsUpdateTest()
+        {
+            Model.Index.MaxPartitionSize = 4;
+            FillEqualScoreCustomers(20, 10);
+
+            Storage.UpdateScore(10, 5);
+
+            List<LeaderboardItem> boards = Storage.GetLdboardByRange(1, 20);
+            Assert.That(boards.Count, Is.EqualTo(20));
+            Assert.That(boards[0].CustomerID, Is.EqualTo("10"));
+            Assert.That(boards[0].Score, Is.EqualTo(15));
+            Assert.That(boards[0].Rank, Is.EqualTo(1));
+            Assert.That(boards[1].CustomerID, Is.EqualTo("1"));
+            Assert.That(boards[1].Rank, Is.EqualTo(2));
+            Assert.That(boards[19].CustomerID, Is.EqualTo("20"));
+            Assert.That(boards[19].Rank, Is.EqualTo(20));
+
+            Storage.UpdateScore(10, -10);
+
+            boards = Storage.GetLdboardByRange(1, 20);
+            Assert.That(boards.Count, Is.EqualTo(20));
+            Assert.That(boards[18].CustomerID, Is.EqualTo("20"));
+            Assert.That(boards[18].Rank, Is.EqualTo(19));
+            Assert.That(boards[19].CustomerID, Is.EqualTo("10"));
+            Assert.That(boards[19].Score, Is.EqualTo(5));
+            Assert.That(boards[19].Rank, Is.EqualTo(20));
+
+            List<LeaderboardItem> neighbors = Storage.GetCustomerRankByID(10, 1, 0);
+            Assert.That(neighbors.Count, Is.EqualTo(2));
+            Assert.That(neighbors[0].CustomerID, Is.EqualTo("20"));
+            Assert.That(neighbors[1].CustomerID, Is.EqualTo("10"));
+        }
+
+        [Test]
+        public void DestinationPartitionIsSplitOnCrossPartitionUpdateTest()
+        {
+            Model.Index.MaxPartitionSize = 4;
+            FillSequentialCustomers(8);
+            int initialPartitions = Storage.PartitionCount();
+
+            for (long id = 100; id < 120; id++)
+            {
+                Storage.UpdateScore(id, 1000);
+            }
+
+            Assert.That(Storage.PartitionCount(), Is.GreaterThan(initialPartitions));
+            List<LeaderboardItem> boards = Storage.GetLdboardByRange(1, 28);
+            Assert.That(boards.Count, Is.EqualTo(28));
+            for (int i = 0; i < 20; i++)
+            {
+                Assert.That(boards[i].CustomerID, Is.EqualTo((100 + i).ToString()));
+                Assert.That(boards[i].Rank, Is.EqualTo(i + 1));
+            }
+            for (int i = 20; i < 28; i++)
+            {
+                Assert.That(boards[i].CustomerID, Is.EqualTo((28 - i).ToString()));
+                Assert.That(boards[i].Rank, Is.EqualTo(i + 1));
+            }
+        }
+
         /// <summary>
         /// Inserts customers 1..size with score equal to the id.
         /// With a partition limit of 4, 4 customers stay in one partition,
@@ -236,6 +316,14 @@ namespace Test
             }
 
             return Storage.PartitionCount();
+        }
+
+        private void FillEqualScoreCustomers(int size, decimal score)
+        {
+            for (int i = 1; i <= size; i++)
+            {
+                Storage.UpdateScore(i, score);
+            }
         }
     }
 }

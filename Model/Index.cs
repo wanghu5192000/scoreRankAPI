@@ -17,23 +17,13 @@ namespace Model
     public class Index
     {
         /// <summary>
-        /// maximum score precision 
-        /// </summary>
-        private const int MaxScorePrecision = 5;
-        /// <summary>
         /// maximum customer count in each partition.
         /// Tests lower this so partition splits can be checked without millions of rows.
         /// </summary>
         internal const int DefaultMaxPartitionSize = 25000;
         internal static int MaxPartitionSize { get; set; } = DefaultMaxPartitionSize;
-        /// <summary>
-        /// lowest score limit
-        /// </summary>
-        private const decimal LowestParScore = 0;
-        /// <summary>
-        /// highest score limit
-        /// </summary>
-        private const decimal HighestParScore = decimal.MaxValue;
+
+        private static readonly CustomerComparer Comparer = new CustomerComparer();
 
         private const string ErrFmt = "cannot find any partition for score:{0}";
         /// <summary>
@@ -64,7 +54,39 @@ namespace Model
         /// <returns></returns>
         public static Index Initialize()
         {
-            return new Index(new Partition { MaxScore = HighestParScore, MinScore = LowestParScore });
+            return new Index(new Partition());
+        }
+
+        /// <summary>
+        /// checks whether a customer key belongs in a partition
+        /// </summary>
+        private static bool Contains(Partition partition, Customer key)
+        {
+            if (partition.HighestAllowed != null && Comparer.Compare(key, partition.HighestAllowed) < 0)
+            {
+                return false;
+            }
+
+            if (partition.LowestAllowed != null)
+            {
+                int compare = Comparer.Compare(key, partition.LowestAllowed);
+                if (partition.LowestAllowedExclusive ? compare >= 0 : compare > 0)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private Partition? FindPartition(Customer key)
+        {
+            return partitions.Find(p => Contains(p, key));
+        }
+
+        private static Customer CloneCustomer(Customer customer)
+        {
+            return new Customer { Id = customer.Id, Score = customer.Score };
         }
 
         /// <summary>
@@ -78,14 +100,15 @@ namespace Model
             rwLocker.EnterWriteLock();
             try
             {
-               Partition? par =  partitions.Find(p => p.MaxScore >= score && p.MinScore < score);
+                Customer key = new Customer { Id = custId, Score = score };
+                Partition? par = FindPartition(key);
 
-               if(par == null)
+                if (par == null)
                 {
                     throw new ApplicationException(string.Format(ErrFmt, score));
                 }
  
-                par.PtCustomers.Remove(new Customer { Id=custId,Score=score });
+                par.PtCustomers.Remove(key);
                 rankDirty = true;
             }
             finally 
@@ -104,16 +127,17 @@ namespace Model
             rwLocker.EnterWriteLock();
             try
             {
-                Partition? par = partitions.Find(p => p.MaxScore >= score && p.MinScore < score);
+                Customer key = new Customer { Id = custId, Score = score };
+                Partition? par = FindPartition(key);
 
-                if(par == null)
+                if (par == null)
                 {
                     throw new ApplicationException(string.Format(ErrFmt, score));
                 }
  
-                par.PtCustomers.Add(new Customer { Id = custId, Score = score },null);
+                par.PtCustomers.Add(key, null);
 
-                if(par.PtCustomers.Count > MaxPartitionSize)
+                if (par.PtCustomers.Count > MaxPartitionSize)
                 {
                     SplitPartition(par);
                 }
@@ -137,32 +161,31 @@ namespace Model
             rwLocker.EnterWriteLock();
             try
             {
-                Partition? par = partitions.Find(p => p.MaxScore >= oldScore && p.MinScore < oldScore);
+                Customer oldKey = new Customer { Id = custId, Score = oldScore };
+                Partition? par = FindPartition(oldKey);
                 if (par == null)
                 {
                     throw new ApplicationException(string.Format(ErrFmt, oldScore));
                 }
 
-                Customer tmp = new Customer { Id=custId,Score=oldScore };
-                par.PtCustomers.Remove(tmp);
+                par.PtCustomers.Remove(oldKey);
 
-                if(par.MaxScore >= newScore && par.MinScore < newScore)
+                Customer newKey = new Customer { Id = custId, Score = newScore };
+                if (Contains(par, newKey))
                 {
-                    tmp.Score = newScore;
-                    par.PtCustomers.Add(tmp,null);
+                    par.PtCustomers.Add(newKey, null);
                 }
                 else
                 {
-                    Partition? newPar = partitions.Find(p => p.MaxScore >= newScore && p.MinScore < newScore);
+                    Partition? newPar = FindPartition(newKey);
                     if (newPar == null)
                     {
                         throw new ApplicationException(string.Format(ErrFmt, newScore));
                     }
-                    tmp.Score = newScore;
-                    newPar.PtCustomers.Add(tmp, null);
-                    if (par.PtCustomers.Count > MaxPartitionSize)
+                    newPar.PtCustomers.Add(newKey, null);
+                    if (newPar.PtCustomers.Count > MaxPartitionSize)
                     {
-                        SplitPartition(par);
+                        SplitPartition(newPar);
                     }
                     rankDirty = true;
                 }
@@ -292,7 +315,7 @@ namespace Model
         public void Clear()
         {
             partitions.Clear();
-            partitions.Add(new Partition { MaxScore = HighestParScore, MinScore = LowestParScore });
+            partitions.Add(new Partition());
         }
 
         /// <summary>
@@ -304,15 +327,15 @@ namespace Model
         /// <exception cref="InvalidDataException"></exception>
         private int GetCustomerRank(Int64 custId, decimal score)
         {
-            //the partition range is a left open, right closed range
-            Partition? pt = partitions.Where(p => p.MinScore < score && p.MaxScore >= score).SingleOrDefault();
+            Customer key = new Customer { Id = custId, Score = score };
+            Partition? pt = partitions.SingleOrDefault(p => Contains(p, key));
 
             if (pt == null)
             {
                 throw new InvalidDataException(string.Format("could not find the partition of score:{0}", score));
             }
 
-            int innerIndex = pt.PtCustomers.IndexOfKey(new Customer { Id = custId, Score = score });
+            int innerIndex = pt.PtCustomers.IndexOfKey(key);
 
             if (innerIndex == -1)
             {
@@ -329,21 +352,30 @@ namespace Model
         /// <param name="curP"></param>
         private void SplitPartition(Partition curP)
         {
-            //parallel query here takes a very long time at its first execution
-            decimal mid = curP.PtCustomers.Average(kvp => kvp.Key.Score);
-            mid = Math.Round(mid, MaxScorePrecision);
+            if (curP.PtCustomers.Count < 2)
+            {
+                return;
+            }
 
-            //sequential query here is super faster than parallel one
-            Dictionary<Customer,object> largerDic = curP.PtCustomers.Where(c => c.Key.Score > mid).ToDictionary(r=>r.Key,r=>r.Value);
-            Partition largerPart = new Partition { MaxScore = curP.MaxScore, MinScore = mid, PtCustomers = new SortedList<Customer, object>(largerDic, new CustomerComparer()) };
+            List<KeyValuePair<Customer, object>> entries = curP.PtCustomers.ToList();
+            int mid = entries.Count / 2;
+            Customer boundary = CloneCustomer(entries[mid].Key);
 
-            //create a new sorted list here is much faster than deleting one by one from the old sorted list
-            //reuse the old partition while create a new sorted list
-            Dictionary<Customer, object> smallerDic = curP.PtCustomers.Where(c => c.Key.Score <= mid).ToDictionary(r => r.Key, r => r.Value);
-            curP.MaxScore = mid;
-            curP.PtCustomers = new SortedList<Customer, object>(smallerDic, new CustomerComparer());
+            Dictionary<Customer, object> higherDic = entries.Take(mid).ToDictionary(r => r.Key, r => r.Value);
+            Partition higherPart = new Partition
+            {
+                HighestAllowed = curP.HighestAllowed,
+                LowestAllowed = boundary,
+                LowestAllowedExclusive = true,
+                PtCustomers = new SortedList<Customer, object>(higherDic, new CustomerComparer())
+            };
 
-            partitions.Insert(partitions.IndexOf(curP), largerPart);
+            Dictionary<Customer, object> lowerDic = entries.Skip(mid).ToDictionary(r => r.Key, r => r.Value);
+            curP.HighestAllowed = boundary;
+            curP.PtCustomers = new SortedList<Customer, object>(lowerDic, new CustomerComparer());
+
+            partitions.Insert(partitions.IndexOf(curP), higherPart);
+            rankDirty = true;
         }
 
         /// <summary>
