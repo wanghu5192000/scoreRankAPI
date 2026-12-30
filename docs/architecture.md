@@ -41,7 +41,8 @@ restarts.
 - **Positive-only ranks:** customers with non-positive totals remain stored but
   are omitted from leaderboard queries.
 - **No authentication:** the API routes are unauthenticated as configured.
-- **Framework support:** both projects target .NET 6, which is out of support.
+- **Framework support:** all projects target .NET 11, which is supported until
+  November 2028.
 
 Treat this as a small demonstration/interview implementation rather than a
 production-ready shared leaderboard service without additional persistence,

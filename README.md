@@ -18,7 +18,7 @@ ranks.
 
 ## Requirements and running
 
-The solution targets **.NET 6**. Install a compatible .NET SDK, then run these
+The solution targets **.NET 11**. Install the .NET 11 SDK, then run these
 commands from the repository root:
 
 ```shell
@@ -67,8 +67,6 @@ storage and ranking design and its limitations.
 - Only customers whose current score is greater than zero appear on the
   leaderboard. A negative update can remove a customer from it.
 - The API does not configure authentication or persistence.
-- The projects target .NET 6, which is out of support. Upgrade the target
-  framework before relying on this application in production.
 
 The original interview prompt is included as
 [`interview Codes for donnet-updated.pdf`](interview%20Codes%20for%20donnet-updated.pdf).
