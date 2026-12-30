@@ -3,8 +3,11 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Tasks;
+
+[assembly: InternalsVisibleTo("Test")]
 
 namespace Model
 {
@@ -18,9 +21,11 @@ namespace Model
         /// </summary>
         private const int MaxScorePrecision = 5;
         /// <summary>
-        /// maximum customer count in each partition
+        /// maximum customer count in each partition.
+        /// Tests lower this so partition splits can be checked without millions of rows.
         /// </summary>
-        private const int MaxParSize = 25000;
+        internal const int DefaultMaxPartitionSize = 25000;
+        internal static int MaxPartitionSize { get; set; } = DefaultMaxPartitionSize;
         /// <summary>
         /// lowest score limit
         /// </summary>
@@ -108,7 +113,7 @@ namespace Model
  
                 par.PtCustomers.Add(new Customer { Id = custId, Score = score },null);
 
-                if(par.PtCustomers.Count > MaxParSize)
+                if(par.PtCustomers.Count > MaxPartitionSize)
                 {
                     SplitPartition(par);
                 }
@@ -155,7 +160,7 @@ namespace Model
                     }
                     tmp.Score = newScore;
                     newPar.PtCustomers.Add(tmp, null);
-                    if (par.PtCustomers.Count > MaxParSize)
+                    if (par.PtCustomers.Count > MaxPartitionSize)
                     {
                         SplitPartition(par);
                     }
@@ -318,7 +323,7 @@ namespace Model
         }
 
         /// <summary>
-        /// split the partition if its customer count become larger than MaxParSize.
+        /// split the partition if its customer count become larger than MaxPartitionSize.
         /// focus on the partition size insead of the score distribution 
         /// </summary>
         /// <param name="curP"></param>

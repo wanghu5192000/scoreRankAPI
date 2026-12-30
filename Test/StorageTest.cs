@@ -12,9 +12,6 @@ namespace Test
 {
     public class StorageTest
     {
-        private const decimal MaxInputScore = 1000;
-        private const decimal MinInputScore = -1000;
-        private const int MaxParSize = 25000;
         [SetUp]
         public void Setup()
         {
@@ -26,6 +23,7 @@ namespace Test
         public void TearDown() 
         {
             Storage.Clear();
+            Model.Index.MaxPartitionSize = Model.Index.DefaultMaxPartitionSize;
         }
 
         [Test]
@@ -169,99 +167,75 @@ namespace Test
         }
 
         [Test]
-        [TestCase(MaxParSize * 100,123456,10,20,5000)]
-        public void MoveFromOnePartitionToAnotherTest(int totalSize,Int64 custId,decimal start, decimal step, int repeat)
+        public void MoveFromOnePartitionToAnotherTest()
         {
-            Assert.DoesNotThrow(()=>{
-                GetPartitionCountByTotalSize(totalSize);
-                UpdateCustomerRepeatly(custId, start, step, repeat);
-            });
+            Model.Index.MaxPartitionSize = 4;
+            FillSequentialCustomers(8);
 
-            List<LeaderboardItem> boards = Storage.GetCustomerRankByID(custId);
-            Assert.That(1==boards.Count);
-            Assert.That(1==boards[0].Rank);
+            // Customer 1 starts at score 1, in the lowest partition, then climbs to the top.
+            Storage.UpdateScore(1, 10);
+            Storage.UpdateScore(1, 20);
+
+            List<LeaderboardItem> boards = Storage.GetCustomerRankByID(1);
+            Assert.That(boards.Count, Is.EqualTo(1));
+            Assert.That(boards[0].Rank, Is.EqualTo(1));
+            Assert.That(Storage.PartitionCount(), Is.GreaterThan(1));
         }
 
         [Test]
-        [TestCase(MaxParSize * 200, 123456, 1000, -10, 5000)]
-        public void MoveFromOnePartitionToAnother2Test(int totalSize, Int64 custId, decimal start, decimal step, int repeat)
+        public void MoveFromOnePartitionToAnother2Test()
         {
-            Assert.DoesNotThrow(() => {
-                GetPartitionCountByTotalSize(totalSize);
-                UpdateCustomerRepeatly(custId, start, step, repeat);
-            });
+            Model.Index.MaxPartitionSize = 4;
+            FillSequentialCustomers(8);
 
-            List<LeaderboardItem> boards = Storage.GetCustomerRankByID(custId);
-            Assert.That(0==boards.Count);
+            Storage.UpdateScore(100, 800);
+            Storage.UpdateScore(100, -300);
+            Assert.That(Storage.GetCustomerRankByID(100).Count, Is.EqualTo(1));
+
+            Storage.UpdateScore(100, -300);
+            Storage.UpdateScore(100, -300);
+
+            List<LeaderboardItem> boards = Storage.GetCustomerRankByID(100);
+            Assert.That(boards.Count, Is.EqualTo(0));
         }
 
         [Test]
-        [TestCase(MaxParSize, ExpectedResult =1) ]
+        [TestCase(4, ExpectedResult = 1)]
         public int PartitionCountOneTest(int size)
         {
-            return GetPartitionCountByTotalSize(size);
+            Model.Index.MaxPartitionSize = 4;
+            return FillSequentialCustomers(size);
         }
 
         [Test]
-        [TestCase(MaxParSize + 1, ExpectedResult = 2)]
+        [TestCase(5, ExpectedResult = 2)]
         public int PartitionCountTwoTest(int size)
         {
-            return GetPartitionCountByTotalSize(size);
+            Model.Index.MaxPartitionSize = 4;
+            return FillSequentialCustomers(size);
         }
 
         [Test]
-        [TestCase(MaxParSize * 2 + 1, ExpectedResult = 3)]
+        [TestCase(8, ExpectedResult = 3)]
         public int PartitionCountThreeTest(int size)
         {
-            return GetPartitionCountByTotalSize(size);
+            Model.Index.MaxPartitionSize = 4;
+            return FillSequentialCustomers(size);
         }
 
-        private int GetPartitionCountByTotalSize(int size)
+        /// <summary>
+        /// Inserts customers 1..size with score equal to the id.
+        /// With a partition limit of 4, 4 customers stay in one partition,
+        /// 5 split into two, and 8 split into three.
+        /// </summary>
+        private int FillSequentialCustomers(int size)
         {
-            Int64[] custIds = new Int64[size];
-            decimal[] decimals = new decimal[size];
-            Random rnd = new Random();
-            Int64 startId = rnd.NextInt64(1, Int64.MaxValue);
-
-            for (int i = 0; i < custIds.Length; i++)
+            for (int i = 1; i <= size; i++)
             {
-                custIds[i] = startId++;
-            }
-
-            for (int j = 0; j < decimals.Length; j++)
-            {
-                decimal tmp = Convert.ToDecimal((rnd.NextDouble() * 1000).ToString(".0"));
-                if(tmp == 0)
-                {
-                    tmp = 0.1M;
-                }
-                decimals[j] = tmp;
-            }
-
-            for (int i = 0; i < custIds.Length; i++)
-            {
-                Storage.UpdateScore(custIds[i], decimals[i]);
+                Storage.UpdateScore(i, i);
             }
 
             return Storage.PartitionCount();
-        }
-
-        private void UpdateCustomerRepeatly(Int64 custId, decimal start, decimal step, int repeat)
-        {
-            for(int i=1; i<=repeat; i++)
-            {
-                decimal score = start + (i - 1) * step;
-                if(score > MaxInputScore)
-                {
-                    score = MaxInputScore;
-                }
-                else if(score < MinInputScore)
-                {
-                    score = MinInputScore;
-                }
- 
-                Storage.UpdateScore(custId, score);
-            }
         }
     }
 }
